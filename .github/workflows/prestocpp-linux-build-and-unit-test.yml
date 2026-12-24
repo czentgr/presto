@@ -1,15 +1,15 @@
 name: prestocpp-linux-build-and-unit-test
 
+# Called by prestocpp-native.yml, which resolves the dependency image and owns
+# the triggers and concurrency. A called workflow sees the caller's
+# github.workflow, so a concurrency group here would collide with its siblings.
 on:
-  workflow_dispatch: {}
-  schedule:
-    - cron: 30 0 * * * # Runs at 00:30 UTC daily on master(default) branch
-  pull_request: {}
-
-concurrency:
-  # Cancel superseded in-progress runs for the same PR/branch to save CI capacity; never cancel master.
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+  workflow_call:
+    inputs:
+      dependency_image:
+        description: Dependency image for the container jobs.
+        type: string
+        required: true
 
 jobs:
   changes:
@@ -35,7 +35,10 @@ jobs:
     runs-on: ubuntu-22.04
     needs: changes
     container:
-      image: prestodb/presto-native-dependency:0.300-202610051009-aa529216
+      image: ${{ inputs.dependency_image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
     concurrency:
       group: ${{ github.workflow }}-prestocpp-linux-build-test-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -43,6 +46,7 @@ jobs:
       CCACHE_DIR: "${{ github.workspace }}/ccache"
     permissions:
       contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v6
         if: |
@@ -128,7 +132,10 @@ jobs:
     needs: [changes, prestocpp-linux-build-for-test]
     runs-on: ubuntu-22.04
     container:
-      image: prestodb/presto-native-dependency:0.300-202610051009-aa529216
+      image: ${{ inputs.dependency_image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
       volumes:
         - /usr:/host_usr
         - /opt:/host_opt
@@ -138,6 +145,7 @@ jobs:
       MAVEN_TEST: -B -Dair.check.skip-all -Dmaven.javadoc.skip=true -DLogTestDurationListener.enabled=true --fail-at-end
     permissions:
       contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v6
         if: |
@@ -253,7 +261,10 @@ jobs:
         storage-format: [PARQUET, DWRF]
         enable-sidecar: [true, false]
     container:
-      image: prestodb/presto-native-dependency:0.300-202610051009-aa529216
+      image: ${{ inputs.dependency_image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
       volumes:
         - /usr:/host_usr
         - /opt:/host_opt
@@ -263,6 +274,7 @@ jobs:
       MAVEN_TEST: -B -Dair.check.skip-all -Dmaven.javadoc.skip=true -DLogTestDurationListener.enabled=true --fail-at-end
     permissions:
       contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v6
         if: |
@@ -382,7 +394,10 @@ jobs:
       group: ${{ github.workflow }}-prestocpp-linux-presto-on-spark-e2e-tests-${{ matrix.storage-format }}-${{ matrix.enable-sidecar }}-${{ github.event.pull_request.number }}
       cancel-in-progress: true
     container:
-      image: prestodb/presto-native-dependency:0.300-202610051009-aa529216
+      image: ${{ inputs.dependency_image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
       volumes:
         - /usr:/host_usr
         - /opt:/host_opt
@@ -392,6 +407,7 @@ jobs:
       MAVEN_TEST: -B -Dair.check.skip-all -Dmaven.javadoc.skip=true -DLogTestDurationListener.enabled=true --fail-at-end
     permissions:
       contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v6
         if: |
@@ -495,7 +511,10 @@ jobs:
     needs: [changes, prestocpp-linux-build-for-test]
     runs-on: ubuntu-22.04
     container:
-      image: prestodb/presto-native-dependency:0.300-202610051009-aa529216
+      image: ${{ inputs.dependency_image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
       volumes:
         - /usr:/host_usr
         - /opt:/host_opt
@@ -508,6 +527,7 @@ jobs:
       MAVEN_TEST: -B -Dair.check.skip-all -Dmaven.javadoc.skip=true -DLogTestDurationListener.enabled=true --fail-at-end
     permissions:
       contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v6
         if: |
@@ -607,7 +627,10 @@ jobs:
     needs: [changes, prestocpp-linux-build-for-test]
     runs-on: ubuntu-22.04
     container:
-      image: prestodb/presto-native-dependency:0.300-202610051009-aa529216
+      image: ${{ inputs.dependency_image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
       volumes:
         - /usr:/host_usr
         - /opt:/host_opt
@@ -620,6 +643,7 @@ jobs:
       MAVEN_TEST: -B -Dair.check.skip-all -Dmaven.javadoc.skip=true -DLogTestDurationListener.enabled=true --fail-at-end
     permissions:
       contents: read
+      packages: read
     steps:
       - uses: actions/checkout@v6
         if: |

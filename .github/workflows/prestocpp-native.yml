@@ -1,0 +1,49 @@
+name: prestocpp-native
+
+# Entry point for the Prestissimo build and test workflows. It resolves the
+# dependency image once, building it on master when its inputs changed, and
+# passes it to the called workflows. They run inside this run, so they share
+# its image and artifacts.
+
+on:
+  workflow_dispatch:
+    inputs:
+      force_dependency_image:
+        description: Rebuild and push the dependency image even if its tag exists.
+        type: boolean
+        default: false
+  schedule:
+    - cron: 30 0 * * * # Runs at 00:30 UTC daily on master(default) branch
+  pull_request: {}
+  push:
+    branches: [master]
+
+concurrency:
+  # Cancel superseded in-progress runs for the same PR/branch to save CI capacity; never cancel master.
+  # The event is in the group so a merge doesn't replace a pending nightly run.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+permissions: {}
+
+jobs:
+  dependency-image:
+    uses: ./.github/workflows/prestocpp-dependency-image.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      force: ${{ github.event_name == 'workflow_dispatch' && inputs.force_dependency_image }}
+
+  build-and-unit-test:
+    # A push to master only publishes the dependency image; the tests run on
+    # PRs and nightly, as before.
+    if: github.event_name != 'push'
+    needs: dependency-image
+    uses: ./.github/workflows/prestocpp-linux-build-and-unit-test.yml
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: read
+    with:
+      dependency_image: ${{ needs.dependency-image.outputs.image }}

@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+
+# Prints the dependency image tag, deps-<hash>, for the current checkout.
+# The hash covers every COPY source of the dockerfile (content, path and
+# executable bit) plus the build args, so it changes exactly when a rebuild
+# would produce a different image.
+#
+# Usage: dependency-image-tag [--list] [context-dir]
+#   context-dir  docker build context, default: presto-native-execution
+#   --list       print the hashed inputs instead of the tag
+# Env: DOCKERFILE (relative to the context), and the build args forwarded by
+#      docker-compose.yml: CUDA_VERSION, ARM_BUILD_TARGET.
+
+set -euo pipefail
+
+list=false
+if [[ "${1:-}" == "--list" ]]; then
+  list=true
+  shift
+fi
+context="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../presto-native-execution" && pwd)}"
+dockerfile="${DOCKERFILE:-scripts/dockerfiles/centos-dependency.dockerfile}"
+build_args=(CUDA_VERSION ARM_BUILD_TARGET)
+
+die() {
+  echo "dependency-image-tag: $*" >&2
+  exit 1
+}
+
+cd "$context" || die "no context directory: $context"
+[[ -f "$dockerfile" ]] || die "no dockerfile: $context/$dockerfile"
+
+if command -v sha256sum >/dev/null; then
+  sha() { sha256sum | cut -d' ' -f1; }
+else
+  sha() { shasum -a 256 | cut -d' ' -f1; }
+fi
+
+# Parser directives can swap in another BuildKit frontend or escape character,
+# which this parser can't follow; PR builds also must not run a PR-chosen
+# frontend.
+if grep -qiE '^#[[:space:]]*(syntax|escape)[[:space:]]*=' "$dockerfile"; then
+  die "parser directives (# syntax=, # escape=) are not supported: $dockerfile"
+fi
+
+# Sources of every COPY instruction. Forms the hash can't follow fail instead
+# of producing a tag that ignores an input.
+sources=()
+while read -r instr rest; do
+  [[ "$rest" != *\\ ]] || die "multi-line COPY is not supported: $instr $rest"
+  case "$(echo "$instr" | tr '[:lower:]' '[:upper:]')" in
+    ADD) die "ADD is not supported, use COPY: ADD $rest" ;;
+    COPY)
+      read -r -a args <<<"$rest"
+      [[ "${args[0]}" != --* ]] || die "COPY flags are not supported: COPY $rest"
+      [[ "${args[0]}" != \[* ]] || die "JSON-form COPY is not supported: COPY $rest"
+      (( ${#args[@]} >= 2 )) || die "COPY needs a source and a destination: COPY $rest"
+      sources+=("${args[@]:0:${#args[@]}-1}")
+      ;;
+  esac
+done < <(sed -e 's/^[[:space:]]*//' "$dockerfile" | grep -iE '^(COPY|ADD)[[:space:]]')
+
+(( ${#sources[@]} > 0 )) || die "no COPY instructions in $dockerfile"
+
+files=()
+for src in "${sources[@]}"; do
+  [[ "$src" != *[\*\?\[]* ]] || die "wildcard COPY sources are not supported: $src"
+  [[ ! -L "$src" ]] || die "symlinked COPY sources are not supported: $context/$src"
+  [[ -e "$src" ]] || die "COPY source missing (is the velox submodule checked out?): $context/$src"
+  if [[ -d "$src" ]]; then
+    count=0
+    while IFS= read -r -d '' f; do
+      files+=("$f")
+      count=$((count + 1))
+    done < <(find "$src" \( -type f -o -type l \) -print0)
+    (( count > 0 )) || die "COPY source is an empty directory (is the velox submodule checked out?): $context/$src"
+  else
+    files+=("$src")
+  fi
+done
+
+inputs() {
+  echo "dockerfile $dockerfile $(sha <"$dockerfile")"
+  printf '%s\n' "${files[@]}" | LC_ALL=C sort -u | while IFS= read -r f; do
+    # COPY keeps symlinks as links, so hash the target path, never its content.
+    if [[ -L "$f" ]]; then
+      echo "link $f $(readlink "$f")"
+      continue
+    fi
+    mode=644
+    [[ -x "$f" ]] && mode=755
+    echo "file $f $mode $(sha <"$f")"
+  done
+  for a in "${build_args[@]}"; do
+    echo "arg $a=${!a:-}"
+  done
+}
+
+if $list; then
+  inputs
+else
+  echo "deps-$(inputs | sha | cut -c1-16)"
+fi

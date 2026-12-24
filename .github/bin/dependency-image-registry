@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+
+# Registry queries for the dependency image.
+#   exists REF       exit 0 if REF exists, 1 if the registry says it doesn't,
+#                    2 on any other error (auth, network), so callers never
+#                    mistake an outage for a missing image.
+#   size REF [ARCH]  compressed size in bytes of REF's linux/ARCH image
+#                    (default amd64), summed over its layers.
+#   check-size REF [ARCH]
+#                    exit 1 if that size is over the budget below.
+
+set -euo pipefail
+
+# Compressed size of the image CI pinned when the budget was set
+# (0.300-202610051009-aa529216, amd64: 3.96 GB).
+max_bytes=4000000000
+
+die() {
+  echo "dependency-image-registry: $*" >&2
+  exit 2
+}
+
+raw() {
+  docker buildx imagetools inspect --raw "$1"
+}
+
+command -v docker >/dev/null || die "docker is not installed"
+command -v jq >/dev/null || die "jq is not installed"
+
+cmd="${1:-}"
+ref="${2:-}"
+[[ -n "$ref" ]] || die "usage: $0 exists|size REF [ARCH]"
+
+case "$cmd" in
+  exists)
+    if err="$(raw "$ref" 2>&1 >/dev/null)"; then
+      exit 0
+    # Only the registry's own answers count as missing. buildx reports a
+    # missing tag as "<ref>: not found".
+    elif grep -qE ": not found$|MANIFEST_UNKNOWN|manifest unknown|NAME_UNKNOWN|name unknown" <<<"$err"; then
+      exit 1
+    else
+      die "cannot query $ref: $err"
+    fi
+    ;;
+  size | check-size)
+    arch="${3:-amd64}"
+    manifest="$(raw "$ref")" || die "cannot query $ref"
+    if jq -e '.manifests' >/dev/null <<<"$manifest"; then
+      digest="$(jq -r --arg a "$arch" \
+        '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $a)][0].digest // empty' \
+        <<<"$manifest")"
+      [[ -n "$digest" ]] || die "$ref has no linux/$arch image"
+      manifest="$(raw "${ref%:*}@$digest")" || die "cannot query ${ref%:*}@$digest"
+    fi
+    size="$(jq -e '[.layers[].size] | add' <<<"$manifest")" || die "$ref has no layers"
+    if [[ "$cmd" == size ]]; then
+      echo "$size"
+    elif (( size > max_bytes )); then
+      echo "dependency-image-registry: $ref linux/$arch is $size bytes compressed, over the $max_bytes budget" >&2
+      exit 1
+    else
+      echo "$ref linux/$arch: $size bytes compressed (budget $max_bytes)"
+    fi
+    ;;
+  *)
+    die "unknown command: $cmd"
+    ;;
+esac

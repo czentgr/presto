@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+
+# Tests for dependency-image-registry with a stub docker on PATH.
+
+set -euo pipefail
+
+script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/dependency-image-registry"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+fail() {
+  echo "FAIL: $*" >&2
+  failures=$((failures + 1))
+}
+
+# The stub answers "docker buildx imagetools inspect --raw REF" from
+# $work/answers/<REF with / and : replaced by _>: stdout, plus an optional
+# .err file and .rc exit code.
+mkdir -p "$work/bin" "$work/answers"
+cat >"$work/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+ref="${!#}"
+f="$STUB_ANSWERS/$(echo "$ref" | tr '/:@' '___')"
+[[ -f "$f.err" ]] && cat "$f.err" >&2
+[[ -f "$f" ]] && cat "$f"
+exit "$(cat "$f.rc" 2>/dev/null || echo 0)"
+STUB
+chmod +x "$work/bin/docker"
+export STUB_ANSWERS="$work/answers"
+
+answer() {
+  local ref="$1" rc="$2" out="$3" err="${4:-}" f
+  f="$work/answers/$(echo "$ref" | tr '/:@' '___')"
+  printf '%s' "$out" >"$f"
+  echo "$rc" >"$f.rc"
+  printf '%s\n' "$err" >"$f.err"
+}
+
+run() {
+  PATH="$work/bin:$PATH" "$script" "$@"
+}
+
+expect_rc() {
+  local want="$1" rc=0
+  shift
+  run "$@" >/dev/null 2>&1 || rc=$?
+  [[ "$rc" == "$want" ]] || fail "$* exited $rc, want $want"
+}
+
+index='{"manifests":[{"digest":"sha256:a","platform":{"os":"linux","architecture":"amd64"}},{"digest":"sha256:b","platform":{"os":"linux","architecture":"arm64"}}]}'
+answer ghcr.io/o/img:multi 0 "$index"
+answer ghcr.io/o/img@sha256:a 0 '{"layers":[{"size":100},{"size":23}]}'
+answer ghcr.io/o/img@sha256:b 0 '{"layers":[{"size":7}]}'
+answer ghcr.io/o/img:single 0 '{"layers":[{"size":5},{"size":6}]}'
+answer ghcr.io/o/img:gone 1 '' 'ERROR: ghcr.io/o/img:gone: not found'
+answer ghcr.io/o/img:denied 1 '' 'ERROR: unexpected status from HEAD request: 401 Unauthorized'
+answer ghcr.io/o/img:unknown 1 '' 'ERROR: MANIFEST_UNKNOWN: manifest unknown'
+answer ghcr.io/o/img:noarm 0 '{"manifests":[{"digest":"sha256:a","platform":{"os":"linux","architecture":"amd64"}}]}'
+
+expect_rc 0 exists ghcr.io/o/img:multi
+expect_rc 1 exists ghcr.io/o/img:gone
+expect_rc 1 exists ghcr.io/o/img:unknown
+expect_rc 2 exists ghcr.io/o/img:denied
+expect_rc 2 exists
+expect_rc 2 bogus ghcr.io/o/img:multi
+
+[[ "$(run size ghcr.io/o/img:multi)" == 123 ]] || fail "amd64 size of an index"
+[[ "$(run size ghcr.io/o/img:multi arm64)" == 7 ]] || fail "arm64 size of an index"
+[[ "$(run size ghcr.io/o/img:single)" == 11 ]] || fail "size of a single manifest"
+expect_rc 2 size ghcr.io/o/img:noarm arm64
+expect_rc 2 size ghcr.io/o/img:gone
+
+answer ghcr.io/o/img:atbudget 0 '{"layers":[{"size":3999999999},{"size":1}]}'
+answer ghcr.io/o/img:overbudget 0 '{"layers":[{"size":4000000000},{"size":1}]}'
+expect_rc 0 check-size ghcr.io/o/img:multi
+expect_rc 0 check-size ghcr.io/o/img:atbudget
+expect_rc 1 check-size ghcr.io/o/img:overbudget
+expect_rc 2 check-size ghcr.io/o/img:gone
+
+# A missing docker must be an error, never "image missing".
+mkdir -p "$work/nodocker"
+for tool in bash jq; do
+  ln -s "$(command -v "$tool")" "$work/nodocker/$tool"
+done
+rc=0
+PATH="$work/nodocker" "$script" exists ghcr.io/o/img:multi >/dev/null 2>&1 || rc=$?
+[[ "$rc" == 2 ]] || fail "missing docker exited $rc, want 2"
+
+if (( failures > 0 )); then
+  echo "$failures test(s) failed" >&2
+  exit 1
+fi
+echo "dependency-image-registry: all tests passed"
