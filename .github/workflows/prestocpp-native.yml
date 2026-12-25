@@ -19,8 +19,9 @@ on:
 
 concurrency:
   # Cancel superseded in-progress runs for the same PR/branch to save CI capacity; never cancel master.
-  # The event is in the group so a merge doesn't replace a pending nightly run.
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # Pushes get their own group so a merge doesn't replace a pending nightly
+  # run; nightly and dispatch runs share one, so they don't build twice.
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && 'push' || 'tests' }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 permissions: {}
@@ -37,13 +38,15 @@ jobs:
       arch: amd64
       force: ${{ github.event_name == 'workflow_dispatch' && inputs.force_dependency_image }}
 
-  # The tests only need amd64. arm64 and the multi-arch tag follow when amd64
-  # was just built, or nightly and on dispatch, so an arm64-only failure is
-  # retried once a day instead of on every merge.
+  # The tests only need amd64. Where the image publishes, arm64 and the
+  # multi-arch tag follow when amd64 was just built, or nightly and on
+  # dispatch, so an arm64-only failure is retried once a day instead of on
+  # every merge.
   dependency-image-arm64:
     needs: dependency-image
     if: >-
-      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/master' && github.event_name != 'pull_request' &&
+      (github.repository == 'prestodb/presto' || vars.DEPENDENCY_IMAGE_PUBLISH == 'true') &&
       (needs.dependency-image.outputs.built == 'true' || github.event_name != 'push')
     uses: ./.github/workflows/prestocpp-dependency-image.yml
     permissions:
@@ -83,7 +86,6 @@ jobs:
     uses: ./.github/workflows/prestocpp-linux-build-and-unit-test.yml
     permissions:
       contents: read
-      packages: read
       pull-requests: read
     with:
       dependency_image: ${{ needs.dependency-image.outputs.image }}

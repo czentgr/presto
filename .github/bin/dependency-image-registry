@@ -8,6 +8,8 @@
 #                    (default amd64), summed over its layers.
 #   check-size REF [ARCH]
 #                    exit 1 if that size is over the budget below.
+#   pin REF          print REF as name@sha256:<digest>, so every job of a run
+#                    uses the same image even if the tag moves meanwhile.
 #   push LOCAL REF ARCH
 #   push-archive ARCHIVE REF ARCH
 #                    push a local image, or a `docker save` archive via skopeo
@@ -86,6 +88,12 @@ case "$cmd" in
     else
       echo "$ref linux/$arch: $size bytes compressed (budget $max_bytes)"
     fi
+    ;;
+  pin)
+    digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r '.digest // empty')" \
+      || die "cannot query $ref"
+    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || die "no digest for $ref"
+    echo "${ref%:*}@$digest"
     ;;
   push | push-archive)
     source_image="$2"

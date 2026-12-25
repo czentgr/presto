@@ -27,6 +27,14 @@ case "$1" in
   tag | push) exit "$(cat "$STUB_ANSWERS/$1.rc" 2>/dev/null || echo 0)" ;;
 esac
 [[ "$2 $3" != "imagetools create" ]] || exit 0
+if [[ "$4" != --raw ]]; then
+  # inspect REF --format ...: the descriptor of REF.
+  ref="$4"
+  f="$STUB_ANSWERS/$(echo "$ref" | tr '/:@' '___').digest"
+  [[ -f "$f" ]] || { echo "ERROR: $ref: not found" >&2; exit 1; }
+  echo "{\"digest\":\"$(cat "$f")\"}"
+  exit 0
+fi
 ref="${!#}"
 f="$STUB_ANSWERS/$(echo "$ref" | tr '/:@' '___')"
 [[ -f "$f.err" ]] && cat "$f.err" >&2
@@ -103,6 +111,13 @@ expect_rc 0 check-size ghcr.io/o/img:multi
 expect_rc 0 check-size ghcr.io/o/img:atbudget
 expect_rc 1 check-size ghcr.io/o/img:overbudget
 expect_rc 2 check-size ghcr.io/o/img:gone
+
+d="sha256:$(printf 'c%.0s' {1..64})"
+echo "$d" >"$work/answers/ghcr.io_o_img_single.digest"
+[[ "$(run pin ghcr.io/o/img:single)" == "ghcr.io/o/img@$d" ]] || fail "pin of a tag"
+expect_rc 2 pin ghcr.io/o/img:gone
+echo "sha256:short" >"$work/answers/ghcr.io_o_img_bad.digest"
+expect_rc 2 pin ghcr.io/o/img:bad
 
 # push goes through a candidate tag and only tags REF when the size passes.
 answer ghcr.io/o/img:ok-candidate 0 '{"layers":[{"size":10}]}'

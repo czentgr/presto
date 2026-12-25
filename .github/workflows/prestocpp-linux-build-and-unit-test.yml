@@ -36,9 +36,6 @@ jobs:
     needs: changes
     container:
       image: ${{ inputs.dependency_image }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
     concurrency:
       group: ${{ github.workflow }}-prestocpp-linux-build-test-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -46,7 +43,6 @@ jobs:
       CCACHE_DIR: "${{ github.workspace }}/ccache"
     permissions:
       contents: read
-      packages: read
     steps:
       - uses: actions/checkout@v6
         if: |
@@ -133,9 +129,6 @@ jobs:
     runs-on: ubuntu-22.04
     container:
       image: ${{ inputs.dependency_image }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
       volumes:
         - /usr:/host_usr
         - /opt:/host_opt
@@ -145,7 +138,6 @@ jobs:
       MAVEN_TEST: -B -Dair.check.skip-all -Dmaven.javadoc.skip=true -DLogTestDurationListener.enabled=true --fail-at-end
     permissions:
       contents: read
-      packages: read
     steps:
       - uses: actions/checkout@v6
         if: |
@@ -262,9 +254,6 @@ jobs:
         enable-sidecar: [true, false]
     container:
       image: ${{ inputs.dependency_image }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
       volumes:
         - /usr:/host_usr
         - /opt:/host_opt
@@ -274,7 +263,6 @@ jobs:
       MAVEN_TEST: -B -Dair.check.skip-all -Dmaven.javadoc.skip=true -DLogTestDurationListener.enabled=true --fail-at-end
     permissions:
       contents: read
-      packages: read
     steps:
       - uses: actions/checkout@v6
         if: |
@@ -395,9 +383,6 @@ jobs:
       cancel-in-progress: true
     container:
       image: ${{ inputs.dependency_image }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
       volumes:
         - /usr:/host_usr
         - /opt:/host_opt
@@ -407,7 +392,6 @@ jobs:
       MAVEN_TEST: -B -Dair.check.skip-all -Dmaven.javadoc.skip=true -DLogTestDurationListener.enabled=true --fail-at-end
     permissions:
       contents: read
-      packages: read
     steps:
       - uses: actions/checkout@v6
         if: |
@@ -512,9 +496,6 @@ jobs:
     runs-on: ubuntu-22.04
     container:
       image: ${{ inputs.dependency_image }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
       volumes:
         - /usr:/host_usr
         - /opt:/host_opt
@@ -527,7 +508,6 @@ jobs:
       MAVEN_TEST: -B -Dair.check.skip-all -Dmaven.javadoc.skip=true -DLogTestDurationListener.enabled=true --fail-at-end
     permissions:
       contents: read
-      packages: read
     steps:
       - uses: actions/checkout@v6
         if: |
@@ -628,9 +608,6 @@ jobs:
     runs-on: ubuntu-22.04
     container:
       image: ${{ inputs.dependency_image }}
-      credentials:
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
       volumes:
         - /usr:/host_usr
         - /opt:/host_opt
@@ -643,7 +620,6 @@ jobs:
       MAVEN_TEST: -B -Dair.check.skip-all -Dmaven.javadoc.skip=true -DLogTestDurationListener.enabled=true --fail-at-end
     permissions:
       contents: read
-      packages: read
     steps:
       - uses: actions/checkout@v6
         if: |

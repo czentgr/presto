@@ -48,11 +48,12 @@ jobs:
           PACKAGE: presto-native-dependency-pr
         run: |
           owner="$GITHUB_REPOSITORY_OWNER"
-          if [[ "$(gh api "users/$owner" --jq .type)" == Organization ]]; then
-            scope="orgs/$owner"
-          else
-            scope=user
+          # The user packages API needs a user token, which GITHUB_TOKEN isn't.
+          if [[ "$(gh api "users/$owner" --jq .type)" != Organization ]]; then
+            echo "$owner is not an organization; clean up its packages by hand"
+            exit 0
           fi
+          scope="orgs/$owner"
 
           if ! versions="$(gh api --paginate "$scope/packages/container/$PACKAGE/versions?per_page=100" 2>err.txt | jq -s 'add // []')"; then
             if grep -q 'HTTP 404' err.txt; then
