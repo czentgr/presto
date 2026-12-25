@@ -2,10 +2,13 @@ name: prestocpp-dependency-image-publish
 
 # Pushes a PR's dependency image, built without write access by
 # prestocpp-dependency-image-pr.yml, to the -pr package, then re-runs the
-# PR's failed prestocpp-native jobs so they resolve it. This holds write
-# tokens, so it never checks out or runs PR code: the artifact is data, its
-# tag is validated, and the push target is derived here. Master never uses
-# the -pr package.
+# PR's failed prestocpp-native jobs so they resolve it.
+#
+# This job's token can write every package of the repository, the main one
+# included, so the PR's output is data only: no checkout or execution of PR
+# code, no docker load (skopeo streams the archive's blobs without unpacking
+# layers), the archive's members are allowlisted, the tag comes from the
+# validated artifact name, and the push target is derived here.
 
 on:
   workflow_run:
@@ -17,15 +20,19 @@ permissions: {}
 jobs:
   publish:
     # arm64 may have failed; the amd64 artifact is what the tests need.
-    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'cancelled'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      (github.repository == 'prestodb/presto' || vars.DEPENDENCY_IMAGE_PUBLISH == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     permissions:
       actions: read
       contents: read
       packages: write
       pull-requests: read
     outputs:
+      published: ${{ steps.push.outputs.published }}
       pr: ${{ steps.pr.outputs.number }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -33,26 +40,52 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/bin
 
-      # workflow_run.pull_requests is empty for fork PRs, so find the open PR
-      # whose head is exactly the commit that was built.
-      - name: Find the PR
-        id: pr
+      - name: Find the artifact
+        id: artifact
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
-          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
-          numbers="$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
-            -f state=open -f head="$HEAD_OWNER:$HEAD_BRANCH" \
-            | jq -r --arg sha "$HEAD_SHA" '.[] | select(.head.sha == $sha) | .number')"
-          if [[ "$(wc -w <<<"$numbers")" -ne 1 ]]; then
-            echo "Expected one open PR with head $HEAD_SHA, found: ${numbers:-none}. It may have moved on; its new run builds again."
-            echo "number=" >>"$GITHUB_OUTPUT"
+          names="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" -f per_page=100 \
+            | jq -r '.artifacts[] | select(.expired | not) | .name | select(test("^dependency-image-deps-[0-9a-f]{16}-amd64$"))')"
+          if [[ -z "$names" ]]; then
+            echo "Run $RUN_ID uploaded no image (skipped or failed); nothing to publish."
             exit 0
           fi
-          echo "number=$numbers" >>"$GITHUB_OUTPUT"
+          [[ "$(wc -l <<<"$names")" -eq 1 ]] || { echo "::error::More than one image artifact"; exit 1; }
+          tag="${names#dependency-image-}"
+          echo "name=$names" >>"$GITHUB_OUTPUT"
+          echo "tag=${tag%-amd64}" >>"$GITHUB_OUTPUT"
+
+      # workflow_run.pull_requests is empty for fork PRs. Match the head repo
+      # and branch exactly; the image is valid for any commit with its tag.
+      - name: Find the PR
+        id: pr
+        if: steps.artifact.outputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          [[ -n "$HEAD_OWNER" && -n "$HEAD_REPO" && -n "$HEAD_BRANCH" ]] || { echo "::error::Incomplete head in the event"; exit 1; }
+          prs="$(gh api --paginate --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f head="$HEAD_OWNER:$HEAD_BRANCH" -f per_page=100 --jq '.[]' \
+            | jq -s --arg repo "$HEAD_REPO" --arg branch "$HEAD_BRANCH" \
+              '[.[] | select(.head.repo.full_name == $repo and .head.ref == $branch)]')"
+          # Anyone can open a second PR from the same branch; prefer the one
+          # into the default branch.
+          number="$(jq -r --arg base "$DEFAULT_BRANCH" '
+            if length == 1 then .[0].number
+            else ([.[] | select(.base.ref == $base)] | if length == 1 then .[0].number else empty end) end' <<<"$prs")"
+          if [[ -z "$number" ]]; then
+            echo "No single open PR from $HEAD_REPO:$HEAD_BRANCH ($(jq length <<<"$prs") found); nothing to publish."
+            exit 0
+          fi
+          echo "number=$number" >>"$GITHUB_OUTPUT"
 
       - name: Free disk space
         if: steps.pr.outputs.number != ''
@@ -64,38 +97,29 @@ jobs:
           swap-storage: false
 
       - name: Download the image
-        id: download
         if: steps.pr.outputs.number != ''
-        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: dependency-image-amd64
+          name: ${{ steps.artifact.outputs.name }}
           path: image
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Load the image
-        id: load
-        if: steps.pr.outputs.number != '' && steps.download.outcome == 'success'
-        env:
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
+      - name: Check the archive
+        id: archive
+        if: steps.pr.outputs.number != ''
         shell: bash
         run: |
-          tag="$(head -c 64 image/tag)"
-          [[ "$tag" =~ ^deps-[0-9a-f]{16}$ ]] || { echo "::error::Invalid tag in the artifact"; exit 1; }
-          loaded="$(zstd -dc image/image.tar.zst | docker load)"
-          echo "$loaded"
-          # Use the image ID, never a name from the PR-built tarball.
-          [[ "$(grep -c '^Loaded image' <<<"$loaded")" -eq 1 ]] || { echo "::error::Expected exactly one image"; exit 1; }
-          ref="$(sed -n 's/^Loaded image\(: \| ID: \)//p' <<<"$loaded")"
-          id="$(docker image inspect --format '{{.Id}}' "$ref")"
-          [[ "$(docker image inspect --format '{{.Architecture}}' "$id")" == amd64 ]] || { echo "::error::Not an amd64 image"; exit 1; }
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
-          echo "id=$id" >>"$GITHUB_OUTPUT"
-          echo "image=ghcr.io/$owner/presto-native-dependency-pr:pr$PR_NUMBER-$tag-amd64" >>"$GITHUB_OUTPUT"
+          [[ "$(find image -mindepth 1 | sort | tr '\n' ' ')" == "image/image.tar.zst " ]] \
+            || { echo "::error::Unexpected artifact contents"; exit 1; }
+          zstd -dq --no-progress image/image.tar.zst -o image.tar
+          rm -rf image
+          .github/bin/dependency-image-archive-check image.tar
+          arch="$(skopeo inspect --config docker-archive:image.tar | jq -r .architecture)"
+          [[ "$arch" == amd64 ]] || { echo "::error::Not an amd64 image"; exit 1; }
 
       - name: Login to GitHub Container Registry
-        if: steps.load.outcome == 'success'
+        if: steps.archive.outcome == 'success'
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
         with:
           registry: ghcr.io
@@ -103,41 +127,47 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push
-        if: steps.load.outcome == 'success'
+        id: push
+        if: steps.archive.outcome == 'success'
         env:
-          ID: ${{ steps.load.outputs.id }}
-          IMAGE: ${{ steps.load.outputs.image }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          TAG: ${{ steps.artifact.outputs.tag }}
+          DEPENDENCY_IMAGE_PUBLISH: ${{ vars.DEPENDENCY_IMAGE_PUBLISH }}
         run: |
-          .github/bin/dependency-image-registry push "$ID" "$IMAGE" amd64
-          echo "Published \`$IMAGE\`" >>"$GITHUB_STEP_SUMMARY"
+          image="$(.github/bin/dependency-image-name)-pr:pr$PR_NUMBER-$TAG-amd64"
+          .github/bin/dependency-image-registry push-archive image.tar "$image" amd64
+          echo "published=true" >>"$GITHUB_OUTPUT"
+          echo "Published \`$image\`" >>"$GITHUB_STEP_SUMMARY"
 
   rerun-tests:
     needs: publish
-    if: needs.publish.outputs.pr != ''
+    if: needs.publish.outputs.published == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       actions: write
+      pull-requests: read
     steps:
       - name: Re-run the PR's native tests
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
-          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
-          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          PR_NUMBER: ${{ needs.publish.outputs.pr }}
         run: |
-          # The latest prestocpp-native run for this exact head; runs still
-          # waiting for fork approval are left to the maintainer.
-          # Branch names are PR-controlled, so they reach jq only as --arg.
+          # Look the head up now: the PR may have moved on during the push,
+          # and re-running an old commit would cancel the new commit's run.
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
+          [[ "$(jq -r .state <<<"$pr")" == open ]] || { echo "PR #$PR_NUMBER is closed"; exit 0; }
+          head_sha="$(jq -r .head.sha <<<"$pr")"
           run="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/prestocpp-native.yml/runs" \
-            -f event=pull_request -f head_sha="$HEAD_SHA" \
-            | jq -r --arg repo "$HEAD_REPO" --arg branch "$HEAD_BRANCH" \
+            -f event=pull_request -f head_sha="$head_sha" \
+            | jq -r --arg repo "$(jq -r .head.repo.full_name <<<"$pr")" --arg branch "$(jq -r .head.ref <<<"$pr")" \
               '[.workflow_runs[] | select(.head_repository.full_name == $repo and .head_branch == $branch)]
-               | first // empty | "\(.id) \(.status) \(.conclusion)"')"
+               | max_by(.created_at) // empty | "\(.id) \(.status) \(.conclusion)"')"
           read -r id status conclusion <<<"$run"
           if [[ -z "$id" ]]; then
-            echo "No prestocpp-native run for $HEAD_SHA yet; it will resolve the image when it runs."
+            echo "No prestocpp-native run for $head_sha yet; it will resolve the image when it runs."
           elif [[ "$status" != completed ]]; then
             echo "Run $id is $status; its resolve step finds the image if it hasn't run yet."
           elif [[ "$conclusion" == failure ]]; then

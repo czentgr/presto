@@ -27,6 +27,8 @@ permissions: {}
 
 jobs:
   dependency-image:
+    # A push only publishes the image, so skip it where nothing publishes.
+    if: github.event_name != 'push' || github.repository == 'prestodb/presto' || vars.DEPENDENCY_IMAGE_PUBLISH == 'true'
     uses: ./.github/workflows/prestocpp-dependency-image.yml
     permissions:
       contents: read
@@ -35,10 +37,14 @@ jobs:
       arch: amd64
       force: ${{ github.event_name == 'workflow_dispatch' && inputs.force_dependency_image }}
 
-  # The tests only need amd64, so arm64 and the multi-arch tag don't block them.
+  # The tests only need amd64. arm64 and the multi-arch tag follow when amd64
+  # was just built, or nightly and on dispatch, so an arm64-only failure is
+  # retried once a day instead of on every merge.
   dependency-image-arm64:
-    if: github.event_name != 'pull_request'
     needs: dependency-image
+    if: >-
+      github.event_name != 'pull_request' &&
+      (needs.dependency-image.outputs.built == 'true' || github.event_name != 'push')
     uses: ./.github/workflows/prestocpp-dependency-image.yml
     permissions:
       contents: read
@@ -47,6 +53,27 @@ jobs:
       arch: arm64
       manifest: true
       force: ${{ github.event_name == 'workflow_dispatch' && inputs.force_dependency_image }}
+
+  # PRs whose resolve failed while master's image for their inputs was
+  # missing have nothing else to wake them up.
+  rerun-blocked-prs:
+    needs: dependency-image
+    if: needs.dependency-image.outputs.built == 'true' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/bin
+
+      - name: Re-run PR runs that failed to resolve the image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/bin/dependency-image-rerun-blocked
 
   build-and-unit-test:
     # A push to master only publishes the dependency image; the tests run on

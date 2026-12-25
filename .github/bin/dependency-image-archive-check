@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+
+# Checks that ARCHIVE is a plain `docker save` tarball of exactly one image
+# before a privileged job hands it to skopeo: only the OCI layout members,
+# only regular files and directories, so no links, devices or odd paths.
+#
+# Usage: dependency-image-archive-check ARCHIVE
+
+set -euo pipefail
+
+die() {
+  echo "dependency-image-archive-check: $*" >&2
+  exit 1
+}
+
+archive="${1:-}"
+[[ -f "$archive" ]] || die "usage: $0 ARCHIVE"
+
+names="$(LC_ALL=C tar -tf "$archive")" || die "not a tar archive: $archive"
+[[ -n "$names" ]] || die "empty archive: $archive"
+while IFS= read -r name; do
+  [[ "$name" =~ ^(manifest\.json|index\.json|oci-layout|repositories|blobs/|blobs/sha256/|blobs/sha256/[0-9a-f]{64})$ ]] \
+    || die "unexpected archive member: $(printf '%q' "$name")"
+done <<<"$names"
+
+# GNU and BSD tar both start each verbose line with the entry type.
+types="$(LC_ALL=C tar -tvf "$archive" | cut -c1 | sort -u | tr -d '\n')" || die "cannot list $archive"
+[[ "$types" =~ ^[-d]+$ ]] || die "archive has entries other than files and directories: $types"
+
+count="$(tar -xOf "$archive" manifest.json | jq 'if type == "array" then length else error("not an array") end')" \
+  || die "no valid manifest.json in $archive"
+[[ "$count" == 1 ]] || die "expected exactly one image, found $count"
+echo "$archive: one image, $(wc -l <<<"$names" | tr -d ' ') members"

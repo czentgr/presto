@@ -39,8 +39,15 @@ EOF2
 states='{"10":"open","11":"closed"}'
 out="$("$plan" "$states" "$now" <<<"$versions")"
 ids="$(cut -d' ' -f1 <<<"$out" | sort -n | tr '\n' ' ')"
-# 9 is closed but the newest version; 4 and 5 are untagged.
-[[ "$ids" == "2 3 " ]] || fail "deleted ids: '$ids', want '2 3 '"
+# 9 is closed but the newest version; 4 and 5 are untagged for days.
+[[ "$ids" == "2 3 4 5 " ]] || fail "deleted ids: '$ids', want '2 3 4 5 '"
+grep -q '^5 untagged' <<<"$out" || fail "untagged reason missing"
+fresh="$(jq -s . <<EOF2
+$(version 20 2026-12-23T12:00:00Z)
+$(version 21 2026-12-23T23:00:00Z pr10-deps-aaaa-amd64)
+EOF2
+)"
+[[ -z "$("$plan" "$states" "$now" <<<"$fresh")" ]] || fail "an untagged version younger than a day was deleted"
 grep -q '^2 .*PR #11 is closed' <<<"$out" || fail "closed PR reason missing"
 grep -q '^3 .*older than 14 days' <<<"$out" || fail "old open PR reason missing"
 

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+
+# Re-runs the failed jobs of recent prestocpp-native PR runs whose dependency
+# image resolve failed, after master pushed a new image. Only the newest run
+# per PR branch counts, so superseded commits stay alone.
+#
+# Env: GITHUB_REPOSITORY, GH_TOKEN; SINCE_HOURS (default 12).
+
+set -euo pipefail
+
+: "${GITHUB_REPOSITORY:?}"
+since_hours="${SINCE_HOURS:-12}"
+if since="$(date -u -d "-$since_hours hours" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"; then
+  :
+else
+  since="$(date -u -v-"$since_hours"H +%Y-%m-%dT%H:%M:%SZ)"
+fi
+
+runs="$(gh api --paginate --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/prestocpp-native.yml/runs" \
+  -f event=pull_request -f created=">=$since" -f per_page=100 --jq '.workflow_runs[]' | jq -s .)"
+
+candidates="$(jq -r '
+  group_by([.head_repository.full_name, .head_branch])
+  | map(max_by(.created_at))
+  | .[] | select(.status == "completed" and .conclusion == "failure") | .id' <<<"$runs")"
+
+count=0
+for id in $candidates; do
+  blocked="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?filter=latest&per_page=100" \
+    --jq '[.jobs[] | select(.name == "dependency-image / resolve" and .conclusion == "failure")] | length')"
+  if (( blocked > 0 )); then
+    gh run rerun "$id" --repo "$GITHUB_REPOSITORY" --failed
+    echo "Re-ran run $id"
+    count=$((count + 1))
+  fi
+done
+echo "Re-ran $count run(s) blocked on the dependency image since $since"

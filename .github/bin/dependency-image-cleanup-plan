@@ -3,10 +3,11 @@
 # Picks the PR dependency image versions to delete. Reads the package's
 # versions (GitHub packages API JSON array) on stdin and prints "<id> <reason>"
 # per version. A version goes when every tag on it is pr<N>-deps-* and each of
-# those PRs is closed or its image is older than the open-PR limit. Untagged
-# versions and tags of any other shape stay: an untagged version may be the
-# child of a live index. The newest version always stays, since GHCR refuses
-# to delete a package's last version.
+# those PRs is closed or its image is older than the open-PR limit, or when it
+# is untagged for a day: nothing in the -pr package is an index (every push
+# is a single manifest), so an untagged version is an orphan from a re-push.
+# Tags of any other shape keep a version, and the newest version always stays,
+# since GHCR refuses to delete a package's last version.
 #
 # Usage: dependency-image-cleanup-plan PR_STATES_JSON [NOW_EPOCH]
 #   PR_STATES_JSON  object mapping PR number to "open" or "closed"
@@ -14,13 +15,14 @@
 set -euo pipefail
 
 open_max_days=14
+untagged_max_days=1
 
 [[ -n "${1:-}" ]] || { echo "usage: $0 PR_STATES_JSON [NOW_EPOCH] < versions.json" >&2; exit 2; }
 states="$1"
 now="${2:-$(date +%s)}"
 
 jq -r --argjson states "$states" --argjson now "$now" \
-  --argjson open_max "$open_max_days" '
+  --argjson open_max "$open_max_days" --argjson untagged_max "$untagged_max_days" '
   def age_days: ($now - (.updated_at | sub("\\.[0-9]+"; "") | fromdateiso8601)) / 86400;
   def tag_reason($age):
     (capture("^pr(?<n>[0-9]+)-deps-") // null) as $m
@@ -34,8 +36,11 @@ jq -r --argjson states "$states" --argjson now "$now" \
   | select(.id != $newest)
   | age_days as $age
   | (.metadata.container.tags // []) as $tags
-  | select(($tags | length) > 0)
-  | [$tags[] | tag_reason($age)] as $reasons
-  | if all($reasons[]; . != null) then "\(.id) \($tags | join(",")): \($reasons | unique | join("; "))"
-    else empty end
+  | if ($tags | length) == 0 then
+      (if $age > $untagged_max then "\(.id) untagged for more than \($untagged_max) day(s)" else empty end)
+    else
+      [$tags[] | tag_reason($age)] as $reasons
+      | if all($reasons[]; . != null) then "\(.id) \($tags | join(",")): \($reasons | unique | join("; "))"
+        else empty end
+    end
 '

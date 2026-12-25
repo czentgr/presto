@@ -1,10 +1,11 @@
 name: prestocpp-dependency-image-pr
 
 # Builds the dependency image for a PR that changes its inputs, without any
-# write access. The amd64 image goes up as an artifact, and
-# prestocpp-dependency-image-publish.yml, which never runs PR code, pushes it
-# to the -pr package and re-runs the PR's native tests. arm64 is built to
-# catch failures before merge but not published.
+# write access. The amd64 image goes up as the artifact
+# dependency-image-<tag>-amd64, and prestocpp-dependency-image-publish.yml,
+# which never runs PR code, pushes it to the -pr package and re-runs the PR's
+# native tests. arm64 is built to catch failures before merge but not
+# published.
 
 on:
   pull_request:
@@ -19,15 +20,12 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
       packages: read
     outputs:
@@ -48,25 +46,40 @@ jobs:
 
       - name: Check for an existing image
         id: check
+        shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          DEPENDENCY_IMAGE_PUBLISH: ${{ vars.DEPENDENCY_IMAGE_PUBLISH }}
         run: |
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          name="$(.github/bin/dependency-image-name)"
           tag="$(.github/bin/dependency-image-tag)"
-          build=true
-          for ref in "ghcr.io/$owner/presto-native-dependency:$tag-amd64" \
-                     "ghcr.io/$owner/presto-native-dependency-pr:pr$PR_NUMBER-$tag-amd64"; do
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+          for ref in "$name:$tag-amd64" "$name-pr:pr$PR_NUMBER-$tag-amd64"; do
             rc=0
             .github/bin/dependency-image-registry exists "$ref" || rc=$?
             (( rc != 2 )) || exit 1
             if (( rc == 0 )); then
               echo "$ref exists, nothing to build"
-              build=false
-              break
+              echo "build=false" >>"$GITHUB_OUTPUT"
+              exit 0
             fi
           done
-          echo "build=$build" >>"$GITHUB_OUTPUT"
-          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+          # An earlier run for this PR branch may have built it already, and
+          # publish may still be pushing it. Only this branch's own runs count.
+          artifacts="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+            -f name="dependency-image-$tag-amd64" -f per_page=100 \
+            | jq --argjson repo "$HEAD_REPO_ID" --arg branch "$HEAD_BRANCH" \
+              '[.artifacts[] | select(.expired | not)
+                | select(.workflow_run.head_repository_id == $repo and .workflow_run.head_branch == $branch)] | length')"
+          if (( artifacts > 0 )); then
+            echo "An earlier run for this branch already built dependency-image-$tag-amd64"
+            echo "build=false" >>"$GITHUB_OUTPUT"
+          else
+            echo "build=true" >>"$GITHUB_OUTPUT"
+          fi
 
   build:
     needs: check
@@ -83,13 +96,36 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 300
+    # Per tag rather than per PR: a later push that keeps the inputs (a C++
+    # fix on a Velox bump PR) waits for this build instead of cancelling it.
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.event.pull_request.number }}-${{ needs.check.outputs.tag }}-${{ matrix.arch }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           submodules: true
 
+      - name: Skip if an earlier run uploaded it meanwhile
+        id: again
+        if: matrix.arch == 'amd64'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.check.outputs.tag }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: |
+          n="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/artifacts" \
+            -f name="dependency-image-$TAG-amd64" -f per_page=100 \
+            | jq --argjson repo "$HEAD_REPO_ID" --arg branch "$HEAD_BRANCH" \
+              '[.artifacts[] | select(.expired | not)
+                | select(.workflow_run.head_repository_id == $repo and .workflow_run.head_branch == $branch)] | length')"
+          echo "skip=$([[ "$n" -gt 0 ]] && echo true || echo false)" >>"$GITHUB_OUTPUT"
+
       - name: Free disk space
+        if: steps.again.outputs.skip != 'true'
         uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
         with:
           tool-cache: false
@@ -99,6 +135,7 @@ jobs:
 
       - name: Build
         id: build
+        if: steps.again.outputs.skip != 'true'
         uses: ./.github/actions/build-dependency-image
         with:
           context: presto-native-execution
@@ -108,22 +145,20 @@ jobs:
           revision: ${{ github.sha }}
 
       - name: Save the image
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && steps.again.outputs.skip != 'true'
         shell: bash
         env:
           IMAGE: ${{ steps.build.outputs.image }}
-          TAG: ${{ needs.check.outputs.tag }}
         run: |
           mkdir -p image
           docker save "$IMAGE" | zstd -T0 -3 -o image/image.tar.zst
-          echo "$TAG" >image/tag
           ls -l image
 
       - name: Upload the image
-        if: matrix.arch == 'amd64'
+        if: matrix.arch == 'amd64' && steps.again.outputs.skip != 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: dependency-image-amd64
+          name: dependency-image-${{ needs.check.outputs.tag }}-amd64
           path: image/
           retention-days: 1
           compression-level: 0
