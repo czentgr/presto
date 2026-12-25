@@ -39,7 +39,7 @@ answer() {
   f="$work/answers/$(echo "$ref" | tr '/:@' '___')"
   printf '%s' "$out" >"$f"
   echo "$rc" >"$f.rc"
-  printf '%s\n' "$err" >"$f.err"
+  [[ -z "$err" ]] || printf '%s\n' "$err" >"$f.err"
 }
 
 run() {
