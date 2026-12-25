@@ -1,9 +1,8 @@
 name: Build the Prestissimo dependency image
 description: >
   Builds centos-dependency.dockerfile for the runner's architecture, checks
-  that CUDA is installed, and optionally pushes it. The registry login happens
-  only after the build, so code from the build context never runs with
-  registry credentials available.
+  that CUDA is installed, and optionally pushes it within the size budget.
+  The registry login happens only after the build.
 
 inputs:
   context:
@@ -21,10 +20,6 @@ inputs:
   revision:
     description: Commit the context was checked out at, recorded as a label.
     required: true
-  cuda-version:
-    description: CUDA_VERSION build arg; empty keeps the dockerfile default.
-    required: false
-    default: ''
   push:
     description: Push the image after it is built and checked.
     required: false
@@ -50,18 +45,19 @@ runs:
         IMAGE: ${{ inputs.image }}-${{ inputs.arch }}
         INPUTS_HASH: ${{ inputs.inputs-hash }}
         REVISION: ${{ inputs.revision }}
-        CUDA_VERSION: ${{ inputs.cuda-version }}
         SOURCE: ${{ github.server_url }}/${{ github.repository }}
       run: |
-        velox_revision="$(git -C "$CONTEXT/velox" rev-parse HEAD)"
-        # ARM_BUILD_TARGET=common: see the centos-native-dependency service in
-        # docker-compose.yml. It must match what dependency-image-tag hashed.
+        # The velox gitlink from the outer repo: git commands inside the
+        # context's velox directory could load a PR-planted git config.
+        velox_revision="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=explicit \
+          git -C "$CONTEXT/.." rev-parse HEAD:presto-native-execution/velox)"
+        # dependency-image-tag hashes this file, so the build args below are
+        # part of the tag. ARM_BUILD_TARGET=common: see docker-compose.yml.
         DOCKER_BUILDKIT=1 docker build \
           --pull \
           --progress=plain \
           --file "$CONTEXT/scripts/dockerfiles/centos-dependency.dockerfile" \
           --build-arg ARM_BUILD_TARGET=common \
-          --build-arg "CUDA_VERSION=$CUDA_VERSION" \
           --label "org.opencontainers.image.source=$SOURCE" \
           --label "org.opencontainers.image.revision=$REVISION" \
           --label "io.prestodb.dependency-inputs=$INPUTS_HASH" \
@@ -75,7 +71,13 @@ runs:
       env:
         IMAGE: ${{ steps.build.outputs.image }}
       run: |
-        docker run --rm --network none "$IMAGE" /usr/local/cuda/bin/nvcc --version
+        # No workflow commands from the image's output, no privileges.
+        stop="$(openssl rand -hex 16)"
+        echo "::stop-commands::$stop"
+        docker run --rm --network none --read-only --cap-drop ALL \
+          --security-opt no-new-privileges --user 65534 \
+          --entrypoint /usr/local/cuda/bin/nvcc "$IMAGE" --version
+        echo "::$stop::"
         size="$(docker image inspect --format '{{.Size}}' "$IMAGE")"
         echo "Uncompressed size: $((size / 1000000)) MB"
         echo "- \`$IMAGE\`: $((size / 1000000)) MB uncompressed" >>"$GITHUB_STEP_SUMMARY"
@@ -93,6 +95,7 @@ runs:
       shell: bash
       env:
         IMAGE: ${{ steps.build.outputs.image }}
+        ARCH: ${{ inputs.arch }}
       run: |
-        docker push "$IMAGE"
+        "$GITHUB_ACTION_PATH/../../bin/dependency-image-registry" push "$IMAGE" "$IMAGE" "$ARCH"
         docker logout ghcr.io

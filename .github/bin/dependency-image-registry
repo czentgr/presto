@@ -8,6 +8,11 @@
 #                    (default amd64), summed over its layers.
 #   check-size REF [ARCH]
 #                    exit 1 if that size is over the budget below.
+#   push LOCAL REF ARCH
+#                    push local image LOCAL as REF, but only after its pushed
+#                    size passes check-size: it goes up as REF-candidate first
+#                    and REF is then copied from it, so an oversize image never
+#                    gets the tag CI resolves.
 
 set -euo pipefail
 
@@ -62,6 +67,20 @@ case "$cmd" in
     else
       echo "$ref linux/$arch: $size bytes compressed (budget $max_bytes)"
     fi
+    ;;
+  push)
+    local_image="$2"
+    ref="${3:-}"
+    arch="${4:-}"
+    [[ -n "$ref" && -n "$arch" ]] || die "usage: $0 push LOCAL REF ARCH"
+    candidate="$ref-candidate"
+    docker tag "$local_image" "$candidate" || die "cannot tag $local_image"
+    docker push "$candidate" || die "cannot push $candidate"
+    rc=0
+    "$0" check-size "$candidate" "$arch" || rc=$?
+    (( rc == 0 )) || exit "$rc"
+    docker buildx imagetools create --tag "$ref" "$candidate" || die "cannot tag $ref"
+    echo "Pushed $ref"
     ;;
   *)
     die "unknown command: $cmd"

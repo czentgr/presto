@@ -50,8 +50,6 @@ services:
         # this to "common" for portable -march=armv8-a+crc+crypto flags;
         # empty default preserves upstream behavior for local-dev builds.
         - ARM_BUILD_TARGET=${ARM_BUILD_TARGET:-}
-        # Empty keeps the dockerfile's default CUDA version.
-        - CUDA_VERSION=${CUDA_VERSION:-}
       context: .
       dockerfile: scripts/dockerfiles/centos-dependency.dockerfile
 

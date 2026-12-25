@@ -2,8 +2,7 @@ name: prestocpp-native
 
 # Entry point for the Prestissimo build and test workflows. It resolves the
 # dependency image once, building it on master when its inputs changed, and
-# passes it to the called workflows. They run inside this run, so they share
-# its image and artifacts.
+# passes it to the called workflows, which run inside this run.
 
 on:
   workflow_dispatch:
@@ -33,6 +32,20 @@ jobs:
       contents: read
       packages: write
     with:
+      arch: amd64
+      force: ${{ github.event_name == 'workflow_dispatch' && inputs.force_dependency_image }}
+
+  # The tests only need amd64, so arm64 and the multi-arch tag don't block them.
+  dependency-image-arm64:
+    if: github.event_name != 'pull_request'
+    needs: dependency-image
+    uses: ./.github/workflows/prestocpp-dependency-image.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      arch: arm64
+      manifest: true
       force: ${{ github.event_name == 'workflow_dispatch' && inputs.force_dependency_image }}
 
   build-and-unit-test:

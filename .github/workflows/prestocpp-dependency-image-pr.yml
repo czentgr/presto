@@ -1,28 +1,21 @@
 name: prestocpp-dependency-image-pr
 
-# Builds the dependency image for a PR that changes its inputs, so the PR's
-# native tests run in the new image (prestocpp-dependency-image.yml resolves
-# it). A fork PR's token can't push to GHCR, hence pull_request_target.
-#
-# This runs the base branch's copy of this file with a token that can push
-# packages, so the PR's files are data only:
-# - tooling (scripts, the build action) comes from the base checkout;
-# - PR code runs only inside `docker build` and a network-less `docker run`,
-#   both before the registry login, never in a host step;
-# - builds wait for a maintainer to approve the run (dependency-image-pr
-#   environment), since pull_request_target skips the first-time contributor
-#   approval;
-# - images go to the separate -pr package that master never uses, and
-#   prestocpp-dependency-image-cleanup.yml deletes them.
+# Builds the dependency image for a PR that changes its inputs, without any
+# write access. The amd64 image goes up as an artifact, and
+# prestocpp-dependency-image-publish.yml, which never runs PR code, pushes it
+# to the -pr package and re-runs the PR's native tests. arm64 is built to
+# catch failures before merge but not published.
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  pull_request:
     paths:
       - presto-native-execution/scripts/**
       - presto-native-execution/CMake/**
       - presto-native-execution/velox
-      - presto-native-execution/docker-compose.yml
+      - presto-native-execution/.dockerignore
+      - .github/bin/dependency-image-tag
+      - .github/actions/build-dependency-image/**
+      - .github/workflows/prestocpp-dependency-image-pr.yml
 
 permissions: {}
 
@@ -31,31 +24,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Unprivileged and unapproved: decides whether a build is needed at all.
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: read
     outputs:
       build: ${{ steps.check.outputs.build }}
-      image: ${{ steps.check.outputs.image }}
       tag: ${{ steps.check.outputs.tag }}
-      revision: ${{ steps.check.outputs.revision }}
     steps:
-      - name: Checkout the base branch tooling
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          path: base
-          persist-credentials: false
-          sparse-checkout: .github
-
-      # The merge commit is what the PR's pull_request run tests and hashes.
-      - name: Checkout the PR merge commit as data
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: refs/pull/${{ github.event.pull_request.number }}/merge
-          path: pr
           persist-credentials: false
           submodules: true
 
@@ -70,17 +50,14 @@ jobs:
         id: check
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          ARM_BUILD_TARGET: common
-          CUDA_VERSION: ''
         run: |
           owner="${GITHUB_REPOSITORY_OWNER,,}"
-          registry=base/.github/bin/dependency-image-registry
-          tag="$(base/.github/bin/dependency-image-tag pr/presto-native-execution)"
-          image="ghcr.io/$owner/presto-native-dependency-pr:pr$PR_NUMBER-$tag"
+          tag="$(.github/bin/dependency-image-tag)"
           build=true
-          for ref in "ghcr.io/$owner/presto-native-dependency:$tag" "$image"; do
+          for ref in "ghcr.io/$owner/presto-native-dependency:$tag-amd64" \
+                     "ghcr.io/$owner/presto-native-dependency-pr:pr$PR_NUMBER-$tag-amd64"; do
             rc=0
-            "$registry" exists "$ref" || rc=$?
+            .github/bin/dependency-image-registry exists "$ref" || rc=$?
             (( rc != 2 )) || exit 1
             if (( rc == 0 )); then
               echo "$ref exists, nothing to build"
@@ -88,17 +65,12 @@ jobs:
               break
             fi
           done
-          {
-            echo "build=$build"
-            echo "image=$image"
-            echo "tag=$tag"
-            echo "revision=$(git -C pr rev-parse HEAD)"
-          } >>"$GITHUB_OUTPUT"
+          echo "build=$build" >>"$GITHUB_OUTPUT"
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
 
   build:
     needs: check
     if: needs.check.outputs.build == 'true'
-    environment: dependency-image-pr
     strategy:
       fail-fast: false
       matrix:
@@ -110,34 +82,12 @@ jobs:
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
-      packages: write
     timeout-minutes: 300
     steps:
-      - name: Checkout the base branch tooling
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          path: base
-          persist-credentials: false
-          sparse-checkout: .github
-
-      # Pinned to the commit check hashed, so a push after approval can't
-      # swap the content.
-      - name: Checkout the PR merge commit as data
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          ref: ${{ needs.check.outputs.revision }}
-          path: pr
           persist-credentials: false
           submodules: true
-
-      - name: Verify the inputs hash
-        env:
-          EXPECTED: ${{ needs.check.outputs.tag }}
-          ARM_BUILD_TARGET: common
-          CUDA_VERSION: ''
-        run: |
-          tag="$(base/.github/bin/dependency-image-tag pr/presto-native-execution)"
-          [[ "$tag" == "$EXPECTED" ]] || { echo "::error::inputs hash $tag, expected $EXPECTED"; exit 1; }
 
       - name: Free disk space
         uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
@@ -147,67 +97,33 @@ jobs:
           docker-images: false
           swap-storage: false
 
-      - name: Build and push
-        uses: ./base/.github/actions/build-dependency-image
+      - name: Build
+        id: build
+        uses: ./.github/actions/build-dependency-image
         with:
-          context: pr/presto-native-execution
-          image: ${{ needs.check.outputs.image }}
+          context: presto-native-execution
+          image: presto-native-dependency:${{ needs.check.outputs.tag }}
           arch: ${{ matrix.arch }}
           inputs-hash: ${{ needs.check.outputs.tag }}
-          revision: ${{ needs.check.outputs.revision }}
-          push: 'true'
-          registry-token: ${{ secrets.GITHUB_TOKEN }}
+          revision: ${{ github.sha }}
 
-  manifest:
-    needs: [check, build]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - name: Checkout the base branch tooling
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/bin
-
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Create the multi-arch image
+      - name: Save the image
+        if: matrix.arch == 'amd64'
+        shell: bash
         env:
-          IMAGE: ${{ needs.check.outputs.image }}
+          IMAGE: ${{ steps.build.outputs.image }}
+          TAG: ${{ needs.check.outputs.tag }}
         run: |
-          docker buildx imagetools create --tag "$IMAGE" "$IMAGE-amd64" "$IMAGE-arm64"
-          .github/bin/dependency-image-registry check-size "$IMAGE" amd64
+          mkdir -p image
+          docker save "$IMAGE" | zstd -T0 -3 -o image/image.tar.zst
+          echo "$TAG" >image/tag
+          ls -l image
 
-  # The PR's prestocpp-native run failed at resolve while the image was
-  # missing; re-run it now that the image exists.
-  rerun-tests:
-    needs: manifest
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Re-run the PR's native tests
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          run_id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow prestocpp-native.yml \
-            --event pull_request --commit "$HEAD_SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-          if [[ -z "$run_id" ]]; then
-            echo "::warning::No prestocpp-native run for $HEAD_SHA yet; it will find the image when it starts."
-            exit 0
-          fi
-          status="$(gh run view "$run_id" --repo "$GITHUB_REPOSITORY" --json status --jq .status)"
-          if [[ "$status" != completed ]]; then
-            echo "Run $run_id is $status; its resolve step will find the image if it hasn't run yet."
-            exit 0
-          fi
-          gh run rerun "$run_id" --repo "$GITHUB_REPOSITORY" --failed
-          echo "Re-ran the failed jobs of run $run_id"
+      - name: Upload the image
+        if: matrix.arch == 'amd64'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dependency-image-amd64
+          path: image/
+          retention-days: 1
+          compression-level: 0

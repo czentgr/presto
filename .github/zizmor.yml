@@ -2,6 +2,6 @@ rules:
   dangerous-triggers:
     ignore:
       - codenotify.yml
-      # PR code runs only inside docker build, before the registry login, and
-      # each run needs maintainer approval; see the header of the workflow.
-      - prestocpp-dependency-image-pr.yml
+      # Never checks out or runs PR code; it pushes a PR-built image artifact
+      # to the -pr package. See the header of the workflow.
+      - prestocpp-dependency-image-publish.yml

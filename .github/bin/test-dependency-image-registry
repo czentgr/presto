@@ -20,6 +20,11 @@ fail() {
 mkdir -p "$work/bin" "$work/answers"
 cat >"$work/bin/docker" <<'STUB'
 #!/usr/bin/env bash
+echo "$*" >>"$STUB_ANSWERS/log"
+case "$1" in
+  tag | push) exit "$(cat "$STUB_ANSWERS/$1.rc" 2>/dev/null || echo 0)" ;;
+esac
+[[ "$2 $3" != "imagetools create" ]] || exit 0
 ref="${!#}"
 f="$STUB_ANSWERS/$(echo "$ref" | tr '/:@' '___')"
 [[ -f "$f.err" ]] && cat "$f.err" >&2
@@ -77,6 +82,27 @@ expect_rc 0 check-size ghcr.io/o/img:multi
 expect_rc 0 check-size ghcr.io/o/img:atbudget
 expect_rc 1 check-size ghcr.io/o/img:overbudget
 expect_rc 2 check-size ghcr.io/o/img:gone
+
+# push goes through a candidate tag and only tags REF when the size passes.
+answer ghcr.io/o/img:ok-candidate 0 '{"layers":[{"size":10}]}'
+: >"$work/answers/log"
+expect_rc 0 push local:img ghcr.io/o/img:ok amd64
+grep -qx 'tag local:img ghcr.io/o/img:ok-candidate' "$work/answers/log" || fail "push did not tag the candidate"
+grep -qx 'push ghcr.io/o/img:ok-candidate' "$work/answers/log" || fail "push did not push the candidate"
+grep -qx 'buildx imagetools create --tag ghcr.io/o/img:ok ghcr.io/o/img:ok-candidate' "$work/answers/log" \
+  || fail "push did not copy the candidate to the final tag"
+
+answer ghcr.io/o/img:big-candidate 0 '{"layers":[{"size":4000000001}]}'
+: >"$work/answers/log"
+expect_rc 1 push local:img ghcr.io/o/img:big amd64
+! grep -q 'imagetools create' "$work/answers/log" || fail "an oversize image got the final tag"
+
+echo 1 >"$work/answers/push.rc"
+: >"$work/answers/log"
+expect_rc 2 push local:img ghcr.io/o/img:ok amd64
+! grep -q 'imagetools create' "$work/answers/log" || fail "a failed push got the final tag"
+rm "$work/answers/push.rc"
+expect_rc 2 push local:img ghcr.io/o/img:ok
 
 # A missing docker must be an error, never "image missing".
 mkdir -p "$work/nodocker"

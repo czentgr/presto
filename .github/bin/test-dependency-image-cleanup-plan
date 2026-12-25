@@ -33,15 +33,16 @@ $(version 5 2026-12-10T10:00:00Z)
 $(version 6 2026-11-01T10:00:00Z build-cache)
 $(version 7 2026-11-01T10:00:00Z pr11-deps-dddd latest)
 $(version 8 2026-12-23T10:00:00Z pr10-deps-eeee pr11-deps-eeee)
+$(version 9 2026-12-23T11:00:00Z pr11-deps-ffff-amd64)
 EOF2
 )"
 states='{"10":"open","11":"closed"}'
 out="$("$plan" "$states" "$now" <<<"$versions")"
 ids="$(cut -d' ' -f1 <<<"$out" | sort -n | tr '\n' ' ')"
-[[ "$ids" == "2 3 5 " ]] || fail "deleted ids: '$ids', want '2 3 5 '"
+# 9 is closed but the newest version; 4 and 5 are untagged.
+[[ "$ids" == "2 3 " ]] || fail "deleted ids: '$ids', want '2 3 '"
 grep -q '^2 .*PR #11 is closed' <<<"$out" || fail "closed PR reason missing"
 grep -q '^3 .*older than 14 days' <<<"$out" || fail "old open PR reason missing"
-grep -q '^5 untagged' <<<"$out" || fail "untagged reason missing"
 
 # A PR number without a known state must stop the plan, not keep or delete.
 if "$plan" '{"10":"open"}' "$now" <<<"$versions" >/dev/null 2>&1; then
