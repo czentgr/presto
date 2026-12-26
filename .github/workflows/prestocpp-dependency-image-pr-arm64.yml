@@ -27,6 +27,15 @@ jobs:
           persist-credentials: false
           submodules: true
 
+      # Only hashed, never run: decides whether the PR changes the inputs.
+      - name: Check out the base
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+          submodules: true
+
       - name: Check whether arm64 needs a build
         id: check
         shell: bash
@@ -36,28 +45,7 @@ jobs:
           HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
           HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
           DEPENDENCY_IMAGE_PUBLISH: ${{ vars.DEPENDENCY_IMAGE_PUBLISH }}
-        run: |
-          name="$(.github/bin/dependency-image-name)"
-          tag="$(.github/bin/dependency-image-tag)"
-          echo "tag=$tag" >>"$GITHUB_OUTPUT"
-          rc=0
-          .github/bin/dependency-image-registry exists "$name:$tag-arm64" || rc=$?
-          (( rc != 2 )) || exit 1
-          if (( rc == 0 )); then
-            echo "$name:$tag-arm64 exists, nothing to build"
-            echo "build=false" >>"$GITHUB_OUTPUT"
-            exit 0
-          fi
-          rc=0
-          .github/bin/dependency-image-artifact-exists "dependency-image-pr$PR_NUMBER-$tag-arm64-built" \
-            "$HEAD_REPO_ID" "$HEAD_BRANCH" 168 || rc=$?
-          (( rc != 2 )) || exit 1
-          if (( rc == 0 )); then
-            echo "An earlier run for this PR built $tag on arm64"
-            echo "build=false" >>"$GITHUB_OUTPUT"
-          else
-            echo "build=true" >>"$GITHUB_OUTPUT"
-          fi
+        run: .github/bin/dependency-image-pr-check arm64 base/presto-native-execution >>"$GITHUB_OUTPUT"
 
   build:
     needs: check

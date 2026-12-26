@@ -125,9 +125,9 @@ jobs:
             echo "build=$build"
           } >>"$GITHUB_OUTPUT"
 
-  # No job-level concurrency: any workflow, a fork PR's included, could join
-  # or cancel a guessable group. The caller serializes master runs, and the
-  # check below plus the candidate push make a duplicate build harmless.
+  # No concurrency group: any workflow, a fork PR's included, could join or
+  # cancel a guessable one. Two master runs may build the same tag; the check
+  # below and the candidate push make that harmless, only costly.
   build:
     needs: resolve
     if: needs.resolve.outputs.build == 'true'
@@ -203,7 +203,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE: ${{ needs.resolve.outputs.image }}
-        run: echo "image=$(.github/bin/dependency-image-registry pin "$IMAGE")" >>"$GITHUB_OUTPUT"
+        run: |
+          pinned="$(.github/bin/dependency-image-registry pin "$IMAGE")"
+          echo "image=$pinned" >>"$GITHUB_OUTPUT"
 
   manifest:
     needs: [resolve, build]

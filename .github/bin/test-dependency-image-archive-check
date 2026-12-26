@@ -15,6 +15,7 @@ fail() {
 }
 
 blob="$(printf 'a%.0s' {1..64})"
+config="$(printf 'c%.0s' {1..64})"
 
 # Builds $work/<name>.tar from a fresh OCI-style tree, after running "$@" in it.
 archive() {
@@ -26,7 +27,9 @@ archive() {
   echo '[{"Config":"blobs/sha256/x"}]' >"$dir/manifest.json"
   echo '{}' >"$dir/index.json"
   echo '{}' >"$dir/oci-layout"
-  echo layer >"$dir/blobs/sha256/$blob"
+  echo '{"architecture":"amd64"}' >"$dir/blobs/sha256/$config"
+  echo layer >"$work/file"
+  tar -cf "$dir/blobs/sha256/$blob" -C "$work" file
   (cd "$dir" && "$@")
   tar -cf "$work/$name.tar" -C "$dir" .
   # tar -C dir . prefixes ./; docker save doesn't, so rebuild without it.
@@ -53,6 +56,32 @@ expect reject "two images" "$(archive two sh -c 'echo "[{},{}]" >manifest.json')
 expect reject "a manifest that is not an array" "$(archive obj sh -c 'echo "{}" >manifest.json')"
 expect reject "no manifest" "$(archive nomanifest rm manifest.json)"
 expect reject "a nested directory" "$(archive nested mkdir blobs/sha256/sub)"
+expect ok "an empty layer" "$(archive empty sh -c "head -c 1024 /dev/zero >blobs/sha256/$blob")"
+expect reject "a gzip-compressed layer" "$(archive gzlayer sh -c "gzip -c blobs/sha256/$blob >x && mv x blobs/sha256/$blob")"
+expect reject "a raw blob" "$(archive raw sh -c "echo layer >blobs/sha256/$blob")"
+gzip -c "$(archive gzouter true)" >"$work/gzouter.tar.gz"
+expect reject "a gzip-compressed archive" "$work/gzouter.tar.gz"
+python3 -I - "$work/sparse.tar" <<'PY'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w", format=tarfile.GNU_FORMAT) as t:
+    info = tarfile.TarInfo("manifest.json")
+    info.size = 4
+    t.addfile(info, io.BytesIO(b"[{}]"))
+    sparse = tarfile.TarInfo("blobs/sha256/" + "d" * 64)
+    sparse.type = tarfile.GNUTYPE_SPARSE
+    t.addfile(sparse)
+PY
+expect reject "a sparse member" "$work/sparse.tar"
+python3 -I - "$work/dup.tar" <<'PY'
+import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w") as t:
+    for data in (b"[{}]", b"[{}]"):
+        info = tarfile.TarInfo("manifest.json")
+        info.size = len(data)
+        t.addfile(info, io.BytesIO(data))
+PY
+expect reject "a duplicate member" "$work/dup.tar"
+expect reject "a hard link" "$(archive hard ln "blobs/sha256/$blob" "blobs/sha256/$(printf 'e%.0s' {1..64})")"
 echo notatar >"$work/plain"
 expect reject "a non-tar file" "$work/plain"
 expect reject "a missing file" "$work/missing.tar"

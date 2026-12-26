@@ -18,7 +18,12 @@ mkdir -p "$work/bin"
 cat >"$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 [[ -f "$STUB_DIR/artifacts.json" ]] || { echo "HTTP 500" >&2; exit 1; }
-jq -c '.artifacts[]' "$STUB_DIR/artifacts.json"
+# Like the API, return only artifacts with the requested name.
+name=""
+for ((i = 1; i < $#; i++)); do
+  [[ "${!i}" != -f ]] || { j=$((i + 1)); [[ "${!j}" != name=* ]] || name="${!j#name=}"; }
+done
+jq -c --arg n "$name" '.artifacts[] | select(.name == $n)' "$STUB_DIR/artifacts.json"
 STUB
 chmod +x "$work/bin/gh"
 
@@ -42,17 +47,19 @@ check() {
   artifact 8 b2 2026-12-25T12:00:00Z false
 } | jq -s '{artifacts: .}' >"$work/artifacts.json"
 
-check 0 a 7 b 3
-check 1 a 7 old 3
-check 0 a 7 old 5
-check 1 a 7 gone 3
-check 1 a 8 b 3
-check 1 a 7 b2 3
-check 1 a 7 'b*' 3
-check 2 a x b 3
+check 0 a 7 b 90
+check 1 a 7 b 59
+check 1 a 7 old 90
+check 0 a 7 old 240
+check 1 a 7 gone 90
+check 1 a 8 b 90
+check 1 a 7 b2 90
+check 1 a 7 'b*' 90
+check 1 other 7 b 90
+check 2 a x b 90
 check 2 a 7 b
 rm "$work/artifacts.json"
-check 2 a 7 b 3
+check 2 a 7 b 90
 
 if (( failures > 0 )); then
   echo "$failures test(s) failed" >&2

@@ -20,6 +20,7 @@ mkdir -p "$work/bin"
 cat >"$work/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$1" == run ]]; then
+  [[ " $* " == *" --failed "* ]] || { echo "rerun without --failed" >&2; exit 3; }
   if grep -qx "$3" "$STUB_DIR/rerun-fails" 2>/dev/null; then
     exit 1
   fi
@@ -42,6 +43,8 @@ for ((i = 1; i < ${#args[@]}; i++)); do
     *) [[ -n "$path" ]] || path="${args[i]}" ;;
   esac
 done
+# The jobs list must ask for the latest attempt only.
+[[ "$path" != */jobs* || "$path" == *filter=latest* ]] || { echo "jobs without filter=latest" >&2; exit 3; }
 key="$(echo "${path%%\?*}$head" | tr '/:' '__')"
 jq -c "$filter" "$STUB_DIR/$key.json"
 STUB

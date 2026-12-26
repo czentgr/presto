@@ -20,9 +20,8 @@ permissions: {}
 
 jobs:
   publish:
-    # A PR can add another workflow with the same name; only this path counts.
-    # arm64 is checked in its own workflow, so a failed amd64 run has no
-    # artifact and is skipped below.
+    # The path check only filters out other workflows with the same name; a PR
+    # can still edit this one, so its artifact stays untrusted data.
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.conclusion == 'success' &&
@@ -58,8 +57,9 @@ jobs:
           RUN_ID: ${{ github.event.workflow_run.id }}
           MAX_BYTES: 6000000000
         run: |
-          artifacts="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" -f per_page=100 \
-            | jq -c '[.artifacts[] | select(.expired | not)
+          artifacts="$(gh api --paginate --method GET "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts" \
+            -f per_page=100 --jq '.artifacts[]' \
+            | jq -sc '[.[] | select(.expired | not)
                 | select(.name | test("\\Adependency-image-pr[1-9][0-9]*-deps-[0-9a-f]{16}-amd64\\z"))]')"
           case "$(jq length <<<"$artifacts")" in
             0) echo "Run $RUN_ID uploaded no image; nothing to publish."; exit 0 ;;
@@ -123,7 +123,8 @@ jobs:
         env:
           MAX_BYTES: 20000000000
         run: |
-          [[ "$(find image -mindepth 1 | sort | tr '\n' ' ')" == "image/image.tar.zst " ]] \
+          [[ "$(find image -mindepth 1 | sort | tr '\n' ' ')" == "image/image.tar.zst " \
+            && -f image/image.tar.zst && ! -L image/image.tar.zst ]] \
             || { echo "::error::Unexpected artifact contents"; exit 1; }
           # Cap the decompressed size; head stops reading one byte past it.
           set +o pipefail
@@ -186,12 +187,20 @@ jobs:
           pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER")"
           [[ "$(jq -r .state <<<"$pr")" == open ]] || { echo "PR #$PR_NUMBER is closed"; exit 0; }
           head_sha="$(jq -r .head.sha <<<"$pr")"
-          run="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/prestocpp-native.yml/runs" \
-            -f event=pull_request -f head_sha="$head_sha" \
-            | jq -r --argjson repo "$(jq .head.repo.id <<<"$pr")" --arg branch "$(jq -r .head.ref <<<"$pr")" \
-              '[.workflow_runs[] | select(.head_repository.id == $repo and .head_branch == $branch)]
-               | max_by(.created_at) // empty | "\(.id) \(.status) \(.conclusion)"')"
-          read -r id status conclusion <<<"$run"
+          newest_run() {
+            gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/prestocpp-native.yml/runs" \
+              -f event=pull_request -f head_sha="$head_sha" \
+              | jq -r --argjson repo "$(jq .head.repo.id <<<"$pr")" --arg branch "$(jq -r .head.ref <<<"$pr")" \
+                '[.workflow_runs[] | select(.head_repository.id == $repo and .head_branch == $branch)]
+                 | max_by(.created_at) // empty | "\(.id) \(.status) \(.conclusion)"'
+          }
+          read -r id status conclusion <<<"$(newest_run)"
+          # A run whose resolve just failed may still be wrapping up.
+          for _ in 1 2 3 4 5 6; do
+            [[ -n "$id" && "$status" != completed ]] || break
+            sleep 30
+            read -r id status conclusion <<<"$(newest_run)"
+          done
           if [[ -z "$id" ]]; then
             echo "No prestocpp-native run for $head_sha yet; it will resolve the image when it runs."
           elif [[ "$status" != completed ]]; then

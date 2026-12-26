@@ -18,10 +18,10 @@ on:
     branches: [master]
 
 concurrency:
-  # Cancel superseded in-progress runs for the same PR/branch to save CI capacity; never cancel master.
-  # Pushes get their own group so a merge doesn't replace a pending nightly
-  # run; nightly and dispatch runs share one, so they don't build twice.
-  group: ${{ github.workflow }}-${{ github.event_name == 'push' && 'push' || 'tests' }}-${{ github.ref }}
+  # Cancel superseded in-progress runs for the same PR/branch to save CI capacity.
+  # Master runs get a group of their own: a guessable one could be joined
+  # and cancelled by any workflow, a fork PR's included.
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 permissions: {}

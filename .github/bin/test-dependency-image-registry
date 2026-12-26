@@ -30,6 +30,7 @@ esac
 if [[ "$4" != --raw ]]; then
   # inspect REF --format ...: the descriptor of REF.
   ref="$4"
+  [[ "$5 $6" == "--format {{json .Manifest}}" ]] || { echo "ERROR: unexpected format $6" >&2; exit 3; }
   f="$STUB_ANSWERS/$(echo "$ref" | tr '/:@' '___').digest"
   [[ -f "$f" ]] || { echo "ERROR: $ref: not found" >&2; exit 1; }
   echo "{\"digest\":\"$(cat "$f")\"}"
@@ -139,6 +140,13 @@ expect_rc 2 push local:img ghcr.io/o/img:ok amd64
 ! grep -q 'imagetools create' "$work/answers/log" || fail "a failed push got the final tag"
 rm "$work/answers/push.rc"
 expect_rc 2 push local:img ghcr.io/o/img:ok
+
+# check-size uses the pushed architecture's image of an index.
+answer ghcr.io/o/img:arm-candidate 0 '{"manifests":[{"digest":"sha256:a","platform":{"os":"linux","architecture":"amd64"}},{"digest":"sha256:big","platform":{"os":"linux","architecture":"arm64"}}]}'
+answer ghcr.io/o/img@sha256:big 0 '{"layers":[{"size":4000000001}]}'
+: >"$work/answers/log"
+expect_rc 1 push local:img ghcr.io/o/img:arm arm64
+! grep -q 'imagetools create' "$work/answers/log" || fail "an oversize arm64 image got the final tag"
 
 # push-archive uploads with skopeo, never docker load.
 : >"$work/answers/log"
