@@ -37,7 +37,7 @@ jobs:
     container:
       image: ${{ inputs.dependency_image }}
     concurrency:
-      group: ${{ github.workflow }}-prestocpp-linux-build-test-${{ github.event.pull_request.number }}
+      group: ${{ github.workflow }}-prestocpp-linux-build-test-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
     env:
       CCACHE_DIR: "${{ github.workspace }}/ccache"
@@ -379,7 +379,7 @@ jobs:
         storage-format: [PARQUET, DWRF]
         enable-sidecar: ["true", "false"]
     concurrency:
-      group: ${{ github.workflow }}-prestocpp-linux-presto-on-spark-e2e-tests-${{ matrix.storage-format }}-${{ matrix.enable-sidecar }}-${{ github.event.pull_request.number }}
+      group: ${{ github.workflow }}-prestocpp-linux-presto-on-spark-e2e-tests-${{ matrix.storage-format }}-${{ matrix.enable-sidecar }}-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
     container:
       image: ${{ inputs.dependency_image }}
@@ -500,7 +500,7 @@ jobs:
         - /usr:/host_usr
         - /opt:/host_opt
     concurrency:
-      group: ${{ github.workflow }}-prestocpp-linux-presto-sidecar-tests-${{ github.event.pull_request.number }}
+      group: ${{ github.workflow }}-prestocpp-linux-presto-sidecar-tests-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
     env:
       MAVEN_OPTS: -Xmx4G -XX:+ExitOnOutOfMemoryError
@@ -612,7 +612,7 @@ jobs:
         - /usr:/host_usr
         - /opt:/host_opt
     concurrency:
-      group: ${{ github.workflow }}-prestocpp-linux-presto-plan-checker-router-plugin-tests-${{ github.event.pull_request.number }}
+      group: ${{ github.workflow }}-prestocpp-linux-presto-plan-checker-router-plugin-tests-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
     env:
       MAVEN_OPTS: -Xmx4G -XX:+ExitOnOutOfMemoryError

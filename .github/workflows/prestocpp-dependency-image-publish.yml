@@ -194,12 +194,15 @@ jobs:
                 '[.workflow_runs[] | select(.head_repository.id == $repo and .head_branch == $branch)]
                  | max_by(.created_at) // empty | "\(.id) \(.status) \(.conclusion)"'
           }
-          read -r id status conclusion <<<"$(newest_run)"
+          # Assigned first: a failing substitution inside read wouldn't stop the step.
+          run="$(newest_run)"
+          read -r id status conclusion <<<"$run"
           # A run whose resolve just failed may still be wrapping up.
           for _ in 1 2 3 4 5 6; do
             [[ -n "$id" && "$status" != completed ]] || break
             sleep 30
-            read -r id status conclusion <<<"$(newest_run)"
+            run="$(newest_run)"
+            read -r id status conclusion <<<"$run"
           done
           if [[ -z "$id" ]]; then
             echo "No prestocpp-native run for $head_sha yet; it will resolve the image when it runs."

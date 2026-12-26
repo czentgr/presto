@@ -3,8 +3,9 @@
 # Decides whether a PR needs its own dependency image build for ARCH. Prints
 # "tag=<tag>" and "build=true|false" for $GITHUB_OUTPUT; reasons go to stderr.
 #
-# Usage: dependency-image-pr-check amd64|arm64 BASE_CONTEXT
-#   BASE_CONTEXT  presto-native-execution checked out at the PR's base commit.
+# Usage: dependency-image-pr-check amd64|arm64 BASE
+#   BASE  the repository checked out at the PR's base commit. Its own tag
+#         script hashes it, so a PR that changes only the recipe still differs.
 # Env: PR_NUMBER, HEAD_REPO_ID, HEAD_BRANCH, plus what dependency-image-name,
 # -registry and -artifact-exists read.
 
@@ -13,13 +14,18 @@ set -euo pipefail
 bin="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 arch="${1:-}"
 base="${2:-}"
-[[ "$arch" =~ ^(amd64|arm64)$ && -d "$base" ]] || { echo "usage: $0 amd64|arm64 BASE_CONTEXT" >&2; exit 2; }
+[[ "$arch" =~ ^(amd64|arm64)$ && -d "$base" ]] || { echo "usage: $0 amd64|arm64 BASE" >&2; exit 2; }
 : "${PR_NUMBER:?}" "${HEAD_REPO_ID:?}" "${HEAD_BRANCH:?}"
 
 name="$("$bin/dependency-image-name")"
 tag="$("$bin/dependency-image-tag")"
-base_tag="$("$bin/dependency-image-tag" "$base")"
 echo "tag=$tag"
+if [[ -x "$base/.github/bin/dependency-image-tag" ]]; then
+  base_tag="$("$base/.github/bin/dependency-image-tag")"
+else
+  echo "The base has no dependency-image-tag yet" >&2
+  base_tag=""
+fi
 
 no_build() {
   echo "$*" >&2
