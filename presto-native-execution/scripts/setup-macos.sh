@@ -82,3 +82,4 @@ else
   echo "To reuse the installed dependencies for subsequent builds, consider adding this to your ~/.zshrc"
   echo "export INSTALL_PREFIX=$INSTALL_PREFIX"
 fi
+# Trial: changes the dependency image tag only.
