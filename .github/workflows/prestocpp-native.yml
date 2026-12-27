@@ -15,14 +15,14 @@ on:
     - cron: 30 0 * * * # Runs at 00:30 UTC daily on master(default) branch
   pull_request: {}
   push:
-    branches: [master]
+    branches: [cz-dependency-image-trial]
 
 concurrency:
   # Cancel superseded in-progress runs for the same PR/branch to save CI capacity.
   # Master runs get a group of their own: a guessable one could be joined
   # and cancelled by any workflow, a fork PR's included.
-  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/master' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/cz-dependency-image-trial' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/cz-dependency-image-trial' }}
 
 permissions: {}
 
@@ -45,7 +45,7 @@ jobs:
   dependency-image-arm64:
     needs: dependency-image
     if: >-
-      github.ref == 'refs/heads/master' && github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/cz-dependency-image-trial' && github.event_name != 'pull_request' &&
       (github.repository == 'prestodb/presto' || vars.DEPENDENCY_IMAGE_PUBLISH == 'true') &&
       (needs.dependency-image.outputs.built == 'true' || github.event_name != 'push')
     uses: ./.github/workflows/prestocpp-dependency-image.yml
@@ -61,7 +61,7 @@ jobs:
   # missing have nothing else to wake them up.
   rerun-blocked-prs:
     needs: dependency-image
-    if: needs.dependency-image.outputs.built == 'true' && github.ref == 'refs/heads/master'
+    if: needs.dependency-image.outputs.built == 'true' && github.ref == 'refs/heads/cz-dependency-image-trial'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

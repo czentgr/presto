@@ -72,7 +72,7 @@ jobs:
           FORCE: ${{ inputs.force }}
           DEPENDENCY_IMAGE_PUBLISH: ${{ vars.DEPENDENCY_IMAGE_PUBLISH }}
           # See dependency-image-name for which repositories publish.
-          PUBLISH: ${{ github.ref == 'refs/heads/master' && (github.repository == 'prestodb/presto' || vars.DEPENDENCY_IMAGE_PUBLISH == 'true') }}
+          PUBLISH: ${{ github.ref == 'refs/heads/cz-dependency-image-trial' && (github.repository == 'prestodb/presto' || vars.DEPENDENCY_IMAGE_PUBLISH == 'true') }}
         run: |
           name="$(.github/bin/dependency-image-name)"
           tag="$(.github/bin/dependency-image-tag)"
