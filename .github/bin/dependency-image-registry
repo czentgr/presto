@@ -23,9 +23,9 @@
 
 set -euo pipefail
 
-# Compressed size of the image CI pinned when the budget was set
-# (0.300-202610051009-aa529216, amd64: 3.96 GB).
-max_bytes=4000000000
+# About 10% over the first deps-* amd64 image with CUDA 13.3: 4.01 GB via
+# docker push, 4.11 GB via skopeo, whose gzip compresses less.
+max_bytes=4500000000
 
 die() {
   echo "dependency-image-registry: $*" >&2

@@ -106,8 +106,8 @@ expect_rc 2 bogus ghcr.io/o/img:multi
 expect_rc 2 size ghcr.io/o/img:noarm arm64
 expect_rc 2 size ghcr.io/o/img:gone
 
-answer ghcr.io/o/img:atbudget 0 '{"layers":[{"size":3999999999},{"size":1}]}'
-answer ghcr.io/o/img:overbudget 0 '{"layers":[{"size":4000000000},{"size":1}]}'
+answer ghcr.io/o/img:atbudget 0 '{"layers":[{"size":4499999999},{"size":1}]}'
+answer ghcr.io/o/img:overbudget 0 '{"layers":[{"size":4500000000},{"size":1}]}'
 expect_rc 0 check-size ghcr.io/o/img:multi
 expect_rc 0 check-size ghcr.io/o/img:atbudget
 expect_rc 1 check-size ghcr.io/o/img:overbudget
@@ -129,7 +129,7 @@ grep -qx 'push ghcr.io/o/img:ok-candidate' "$work/answers/log" || fail "push did
 grep -qx 'buildx imagetools create --prefer-index=false --tag ghcr.io/o/img:ok ghcr.io/o/img:ok-candidate' "$work/answers/log" \
   || fail "push did not copy the candidate to the final tag"
 
-answer ghcr.io/o/img:big-candidate 0 '{"layers":[{"size":4000000001}]}'
+answer ghcr.io/o/img:big-candidate 0 '{"layers":[{"size":4500000001}]}'
 : >"$work/answers/log"
 expect_rc 1 push local:img ghcr.io/o/img:big amd64
 ! grep -q 'imagetools create' "$work/answers/log" || fail "an oversize image got the final tag"
@@ -143,7 +143,7 @@ expect_rc 2 push local:img ghcr.io/o/img:ok
 
 # check-size uses the pushed architecture's image of an index.
 answer ghcr.io/o/img:arm-candidate 0 '{"manifests":[{"digest":"sha256:a","platform":{"os":"linux","architecture":"amd64"}},{"digest":"sha256:big","platform":{"os":"linux","architecture":"arm64"}}]}'
-answer ghcr.io/o/img@sha256:big 0 '{"layers":[{"size":4000000001}]}'
+answer ghcr.io/o/img@sha256:big 0 '{"layers":[{"size":4500000001}]}'
 : >"$work/answers/log"
 expect_rc 1 push local:img ghcr.io/o/img:arm arm64
 ! grep -q 'imagetools create' "$work/answers/log" || fail "an oversize arm64 image got the final tag"
