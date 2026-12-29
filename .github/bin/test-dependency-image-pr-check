@@ -64,6 +64,9 @@ reset
 check true amd64
 check true arm64
 grep -qx "dependency-image-pr5-deps-head-amd64 9 b 90" "$work/state/artifact-log" || fail "amd64 artifact lookup"
+out="$(STATE="$work/state" PR_NUMBER=5 HEAD_REPO_ID=9 HEAD_BRANCH=b "$work/bin/dependency-image-pr-check" arm64 "$work/base" 2>/dev/null)"
+grep -qx "artifact=dependency-image-pr5-deps-head-arm64-built" <<<"$out" || fail "arm64 artifact output"
+grep -qx "max_age=10080" <<<"$out" || fail "arm64 max_age output"
 grep -qx "dependency-image-pr5-deps-head-arm64-built 9 b 10080" "$work/state/artifact-log" || fail "arm64 marker lookup"
 
 reset

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 
 # Decides whether a PR needs its own dependency image build for ARCH. Prints
-# "tag=<tag>" and "build=true|false" for $GITHUB_OUTPUT; reasons go to stderr.
+# tag=, artifact= and max_age= (the build's artifact or marker and how long
+# it counts, in minutes) and build=true|false for $GITHUB_OUTPUT; reasons go
+# to stderr.
 #
 # Usage: dependency-image-pr-check amd64|arm64 BASE
 #   BASE  the repository checked out at the PR's base commit. Its own tag
@@ -19,7 +21,21 @@ base="${2:-}"
 
 name="$("$bin/dependency-image-name")"
 tag="$("$bin/dependency-image-tag")"
+if [[ "$arch" == amd64 ]]; then
+  refs=("$name:$tag-amd64" "$name-pr:pr$PR_NUMBER-$tag-amd64")
+  # Publish may still be pushing an earlier run's artifact; after 90 minutes
+  # (its timeout plus queueing) assume it failed and build again.
+  artifact="dependency-image-pr$PR_NUMBER-$tag-amd64"
+  max_age=90
+else
+  refs=("$name:$tag-arm64")
+  artifact="dependency-image-pr$PR_NUMBER-$tag-arm64-built"
+  max_age=10080
+fi
 echo "tag=$tag"
+echo "artifact=$artifact"
+echo "max_age=$max_age"
+
 if [[ -x "$base/.github/bin/dependency-image-tag" ]]; then
   base_tag="$("$base/.github/bin/dependency-image-tag")"
 else
@@ -44,17 +60,6 @@ present() {
 # Master builds images for inputs it already has and re-runs blocked PRs.
 [[ "$tag" != "$base_tag" ]] || no_build "This PR doesn't change the dependency image inputs ($tag)"
 
-if [[ "$arch" == amd64 ]]; then
-  refs=("$name:$tag-amd64" "$name-pr:pr$PR_NUMBER-$tag-amd64")
-  # Publish may still be pushing an earlier run's artifact; after 90 minutes
-  # (its timeout plus queueing) assume it failed and build again.
-  artifact="dependency-image-pr$PR_NUMBER-$tag-amd64"
-  max_age=90
-else
-  refs=("$name:$tag-arm64")
-  artifact="dependency-image-pr$PR_NUMBER-$tag-arm64-built"
-  max_age=10080
-fi
 for ref in "${refs[@]}"; do
   if present "$bin/dependency-image-registry" exists "$ref"; then
     no_build "$ref exists, nothing to build"

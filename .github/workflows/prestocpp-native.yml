@@ -80,7 +80,7 @@ jobs:
 
   build-and-unit-test:
     # A push to master only publishes the dependency image; the tests run on
-    # PRs and nightly, as before.
+    # PRs, nightly and on dispatch.
     if: github.event_name != 'push'
     needs: dependency-image
     uses: ./.github/workflows/prestocpp-linux-build-and-unit-test.yml

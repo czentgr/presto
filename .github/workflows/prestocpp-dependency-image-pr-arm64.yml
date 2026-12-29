@@ -23,6 +23,8 @@ jobs:
     outputs:
       build: ${{ steps.check.outputs.build }}
       tag: ${{ steps.check.outputs.tag }}
+      artifact: ${{ steps.check.outputs.artifact }}
+      max_age: ${{ steps.check.outputs.max_age }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -69,7 +71,8 @@ jobs:
       group: ${{ github.workflow }}-${{ github.event.pull_request.number }}-${{ needs.check.outputs.tag }}
       cancel-in-progress: false
     env:
-      MARKER: dependency-image-pr${{ github.event.pull_request.number }}-${{ needs.check.outputs.tag }}-arm64-built
+      MARKER: ${{ needs.check.outputs.artifact }}
+      MAX_AGE: ${{ needs.check.outputs.max_age }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -85,7 +88,7 @@ jobs:
           HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
           rc=0
-          .github/bin/dependency-image-artifact-exists "$MARKER" "$HEAD_REPO_ID" "$HEAD_BRANCH" 10080 || rc=$?
+          .github/bin/dependency-image-artifact-exists "$MARKER" "$HEAD_REPO_ID" "$HEAD_BRANCH" "$MAX_AGE" || rc=$?
           (( rc != 2 )) || exit 1
           echo "skip=$( (( rc == 0 )) && echo true || echo false)" >>"$GITHUB_OUTPUT"
 
